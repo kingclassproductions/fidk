@@ -46,9 +46,18 @@ jobs:
             echo "No overrides/ folder found - building stock MAME"
           fi
 
+      - name: Show toolchain info
+        run: |
+          echo "MSYSTEM=$MSYSTEM MINGW_PREFIX=$MINGW_PREFIX"
+          uname -m
+          which gcc
+          sed -n 1080,1105p mame-src/makefile
+
       - name: Build (Donkey Kong driver only)
         run: |
           cd mame-src
+          export MINGW64="$MINGW_PREFIX"
+          export MINGW32="$MINGW_PREFIX"
           make SUBTARGET=dkong SOURCES=src/mame/nintendo/dkong.cpp REGENIE=1 -j$(nproc)
 
       - name: Upload build
