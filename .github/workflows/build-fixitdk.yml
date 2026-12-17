@@ -1,0 +1,59 @@
+name: Build MAME (Donkey Kong driver only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "MAME tag/branch/commit to build (must match the version your patched files came from)"
+        default: "mame0285"
+        required: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout this repo (workflow + overrides/)
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            base-devel
+            git
+            make
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-python
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-SDL2_ttf
+
+      - name: Get MAME source
+        run: |
+          git clone https://github.com/mamedev/mame.git mame-src
+          cd mame-src
+          git checkout "${{ github.event.inputs.ref }}"
+
+      - name: Apply patched files from overrides/
+        run: |
+          if [ -d overrides ]; then
+            cp -rv overrides/* mame-src/
+          else
+            echo "No overrides/ folder found - building stock MAME"
+          fi
+
+      - name: Build (Donkey Kong driver only)
+        run: |
+          cd mame-src
+          make SUBTARGET=dkong SOURCES=src/mame/nintendo/dkong.cpp REGENIE=1 -j$(nproc)
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: mame-dkong-fixitdk
+          path: |
+            mame-src/dkong*.exe
