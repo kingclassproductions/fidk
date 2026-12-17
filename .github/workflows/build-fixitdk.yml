@@ -149,6 +149,22 @@ jobs:
           grep -n fixitdk mame-src/src/mame/nintendo/dkong.cpp
           grep -c fixitdk mame-src/src/mame/nintendo/dkong.cpp | grep -qv '^0$'
 
+      - name: Register driver in mame.lst
+        run: |
+          python3 - << 'PYEOF'
+          import re
+          p = 'mame-src/src/mame/mame.lst'
+          s = open(p, newline='').read()
+          ms = re.findall(r'^@source:(?:[^\r\n]*/)?dkong\.cpp[ \t]*\r?\n', s, re.M)
+          assert len(ms) == 1, 'expected exactly one dkong.cpp @source marker in mame.lst, found %d' % len(ms)
+          m = re.search(r'^@source:(?:[^\r\n]*/)?dkong\.cpp[ \t]*\r?\n', s, re.M)
+          nl = '\r\n' if m.group(0).endswith('\r\n') else '\n'
+          s = s[:m.end()] + 'fixitdk' + nl + s[m.end():]
+          open(p, 'w', newline='').write(s)
+          print('registered fixitdk in mame.lst')
+          PYEOF
+          grep -n -B2 -A4 fixitdk mame-src/src/mame/mame.lst
+
       - name: Build (Donkey Kong driver only)
         run: |
           cd mame-src
