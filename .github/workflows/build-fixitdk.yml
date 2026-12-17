@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "MAME tag/branch/commit to build (must match the version your patched files came from)"
+        description: "MAME tag to build"
         default: "mame0285"
         required: true
 
@@ -15,9 +15,6 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - name: Checkout this repo (workflow + overrides/)
-        uses: actions/checkout@v4
-
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:
@@ -38,20 +35,119 @@ jobs:
           cd mame-src
           git checkout "${{ github.event.inputs.ref }}"
 
-      - name: Apply patched files from overrides/
+      - name: Apply Fix-It Felix patch
         run: |
-          if [ -d overrides ]; then
-            cp -rv overrides/* mame-src/
-          else
-            echo "No overrides/ folder found - building stock MAME"
-          fi
+          cat > patch.py << 'PYEOF'
+          import re,sys
+          import os
+          D=os.environ.get('DKDIR','mame-src/src/mame/nintendo/')
+          def rd(n): return open(D+n,newline='').read()
+          def wr(n,s): open(D+n,'w',newline='').write(s)
+          def sub1(s,old,new,name):
+              assert s.count(old)==1, f"anchor not unique/found: {name} ({s.count(old)})"
+              return s.replace(old,new)
 
-      - name: Show toolchain info
-        run: |
-          echo "MSYSTEM=$MSYSTEM MINGW_PREFIX=$MINGW_PREFIX"
-          uname -m
-          which gcc
-          sed -n 1080,1105p mame-src/makefile
+          # detect line endings
+          for n in ['dkong.h','dkong.cpp','dkong_v.cpp','dkong_a.cpp']:
+              print(n,'CRLF' if '\r\n' in rd(n) else 'LF')
+
+          # ---- dkong.h
+          h=rd('dkong.h'); nl='\r\n' if '\r\n' in h else '\n'
+          h=sub1(h,"\tvoid init_dkong3hs();"+nl,"\tvoid init_dkong3hs();"+nl+"\tvoid init_fixitdk();"+nl,'h init')
+          h=sub1(h,"\tuint8_t           m_palette_bank = 0;"+nl,
+           "\tuint8_t           m_palette_bank = 0;"+nl+
+           "\tuint8_t           m_cm_off = 0;"+nl+
+           "\tuint8_t           m_cm_sel = 0;"+nl,'h state')
+          h=sub1(h,"\tvoid radarscp_grid_color_w(uint8_t data);"+nl,
+           "\tvoid radarscp_grid_color_w(uint8_t data);"+nl+"\tvoid fixitdk_colmap_w(uint8_t data);"+nl,'h w')
+          # non-saved config members, placed right after tilemap pointer
+          h=sub1(h,"\ttilemap_t         *m_bg_tilemap = nullptr;"+nl,
+           "\ttilemap_t         *m_bg_tilemap = nullptr;"+nl+
+           "\tbool              m_spr_a12 = false;   // fixitdk: sprite attr bit 5 -> sprite code bit 8"+nl+
+           "\tbool              m_snd_a11 = false;   // fixitdk: sound ROM page uses P2 bits 0-3"+nl+
+           "\tuint8_t          *m_colmap = nullptr;  // fixitdk: colour-map EPROM"+nl,'h cfg')
+          wr('dkong.h',h)
+
+          # ---- dkong_v.cpp
+          v=rd('dkong_v.cpp'); nl='\r\n' if '\r\n' in v else '\n'
+          v=sub1(v,"\t\t\tint code = (m_sprite_ram[offs + 1] & 0x7f) + ((m_sprite_ram[offs + 2] & mask_bank) << shift_bits);"+nl,
+           "\t\t\tint code = (m_sprite_ram[offs + 1] & 0x7f) + ((m_sprite_ram[offs + 2] & mask_bank) << shift_bits);"+nl+
+           "\t\t\tif (m_spr_a12) code |= (m_sprite_ram[offs + 2] & 0x20) << 3; // attribute bit 5 -> code bit 8"+nl,'v spr')
+          v=sub1(v,"\tint color = (m_color_codes[tile_index % 32 + 32 * (tile_index / 32 / 4)] & 0x0f) + 0x10 * m_palette_bank;"+nl,
+           "\tint color = (m_color_codes[tile_index % 32 + 32 * (tile_index / 32 / 4)] & 0x0f) + 0x10 * m_palette_bank;"+nl+
+           "\tif (m_colmap)"+nl+
+           "\t\tcolor = (m_colmap[(m_cm_sel << 11) | ((((tile_index / 32) + m_cm_off) & 0x3f) << 5) | (tile_index % 32)] & 0x0f) + 0x10 * m_palette_bank;"+nl,'v col')
+          # latch handler: add right before radarscp1_bg_tile_info
+          v=sub1(v,"TILE_GET_INFO_MEMBER(dkong_state::radarscp1_bg_tile_info)",
+           "void dkong_state::fixitdk_colmap_w(uint8_t data)"+nl+"{"+nl+
+           "\tm_cm_off = data & 0x3f;"+nl+"\tm_cm_sel = BIT(data, 6);"+nl+"\tm_bg_tilemap->mark_all_dirty();"+nl+"}"+nl+nl+
+           "TILE_GET_INFO_MEMBER(dkong_state::radarscp1_bg_tile_info)",'v latch')
+          v=sub1(v,"\tsave_item(NAME(m_palette_bank));"+nl,"\tsave_item(NAME(m_palette_bank));"+nl+"\tsave_item(NAME(m_cm_off));"+nl+"\tsave_item(NAME(m_cm_sel));"+nl,'v save')
+          wr('dkong_v.cpp',v)
+
+          # ---- dkong_a.cpp
+          a=rd('dkong_a.cpp'); nl='\r\n' if '\r\n' in a else '\n'
+          a=sub1(a,"\tuint8_t page = m_dev_vp2->read(0) & 0x47;"+nl,
+           "\tuint8_t page = m_dev_vp2->read(0) & (m_snd_a11 ? 0x4f : 0x47);"+nl,'a mask')
+          a=sub1(a,"\t\treturn (m_snd_rom[0x1000 + (page & 7) * 256 + offset]);",
+           "\t\treturn (m_snd_rom[0x1000 + (page & (m_snd_a11 ? 0x0f : 7)) * 256 + offset]);",'a rd')
+          wr('dkong_a.cpp',a)
+
+          # ---- dkong.cpp
+          c=rd('dkong.cpp'); nl='\r\n' if '\r\n' in c else '\n'
+          rom = r'''ROM_START( fixitdk )
+              ROM_REGION( 0x10000, "maincpu", 0 )
+              ROM_LOAD( "c_5et_g.bin",  0x0000, 0x1000, CRC(e7119e6c) SHA1(1af4316e4819be63c12751b81ec328941835bbd8) )
+              ROM_LOAD( "c_5ct_g.bin",  0x1000, 0x1000, CRC(06d9d40a) SHA1(d4930e09f60b2790d543e590249ff727218b2158) )
+              ROM_LOAD( "c_5bt_g.bin",  0x2000, 0x1000, CRC(f1949279) SHA1(33e8ab4f820a2851a5cf6531bdf05970454c59a2) )
+              ROM_LOAD( "c_5at_g.bin",  0x3000, 0x1000, CRC(d8f5af52) SHA1(64f0887732ee6e707db208d8747b384e14d375f8) )
+
+              ROM_REGION( 0x2000, "soundcpu", 0 ) // 3J is a 2732 (pages 8-15 hold the cutscene songs)
+              ROM_LOAD( "s_3i_b.bin",   0x0000, 0x0800, CRC(2ed49fc6) SHA1(cfae09c2ecb8faba4fe58593b869c39d1e3d939a) )
+              ROM_RELOAD(               0x0800, 0x0800 )
+              ROM_LOAD( "s_3j_b.bin",   0x1000, 0x1000, CRC(194f4cd2) SHA1(a2265098744e8c2592b2f91edb7e3c44e44364a0) )
+
+              ROM_REGION( 0x1000, "gfx1", 0 )
+              ROM_LOAD( "v_5h_b.bin",   0x0000, 0x0800, CRC(ac038959) SHA1(7086c078c72448a5fbec130ac2e10a0600b619ae) )
+              ROM_LOAD( "v_3pt.bin",    0x0800, 0x0800, CRC(48839d91) SHA1(510ff3197f8886c1a936af681a84305449f63305) )
+
+              ROM_REGION( 0x8000, "gfx2", 0 ) // 2764 sprite ROMs: 512 sprites
+              ROM_LOAD( "l_4m_b.bin",   0x0000, 0x2000, CRC(f26a248b) SHA1(c55e72c0dfbf675b232f3b67503e0ef63780924a) )
+              ROM_LOAD( "l_4n_b.bin",   0x2000, 0x2000, CRC(5a06884c) SHA1(86452c02822c9ebdfde65aeae14e2bff3dd48d60) )
+              ROM_LOAD( "l_4r_b.bin",   0x4000, 0x2000, CRC(a4a90e1b) SHA1(deec7791ff658d0dc3215f7bd65122f58f6312c4) )
+              ROM_LOAD( "l_4s_b.bin",   0x6000, 0x2000, CRC(696718bb) SHA1(b9d04a0bb9cc1f9203fe91c955438563fb6d1c70) )
+
+              ROM_REGION( 0x0300, "proms", 0 )
+              ROM_LOAD( "c-2k.bpr",     0x0000, 0x0100, CRC(e0f31332) SHA1(971b2fd574a4bb7ddc56baf9dd75873b511c96ac) )
+              ROM_LOAD( "c-2j.bpr",     0x0100, 0x0100, CRC(d4551392) SHA1(a3769afbb6494716e6542dbaf8efb5ca611f6df8) )
+              ROM_LOAD( "v-5e.bpr",     0x0200, 0x0100, CRC(b1305604) SHA1(cefdf59328d8ec4bd67414564e8d199f1a6d9ba2) )
+
+              ROM_REGION( 0x1000, "colmap", 0 ) // colour-map mod: 2732 in place of the 5E PROM
+              ROM_LOAD( "v_5e_cm.bin",  0x0000, 0x1000, CRC(557e467d) SHA1(6d9bb60542fac60ae4dc2f4c535ee813c3736cdf) )
+          ROM_END
+
+          '''.replace('\n',nl)
+          c=sub1(c,"ROM_START( dkong ) /* Confirmed TKG-04",rom+"ROM_START( dkong ) /* Confirmed TKG-04",'c rom')
+          init = '''void dkong_state::init_fixitdk()
+          {
+              m_spr_a12 = true;
+              m_snd_a11 = true;
+              m_colmap = memregion("colmap")->base();
+              m_maincpu->space(AS_PROGRAM).install_write_handler(0x7c80, 0x7c80, write8smo_delegate(*this, FUNC(dkong_state::fixitdk_colmap_w)));
+          }
+
+          '''.replace('\n',nl)
+          c=sub1(c,"void dkong_state::init_dkingjr()",init+"void dkong_state::init_dkingjr()",'c init')
+          g='GAME( 2026, fixitdk,  dkong,    dkong2b,   dkong,    dkong_state, init_fixitdk,  ROT270, "homebrew", "Fix-It Felix Jr. (Donkey Kong hardware, 512-sprite and colour-map mods)", MACHINE_SUPPORTS_SAVE )'+nl
+          line='GAME( 1981, dkonghrd,'
+          c=sub1(c,line,g+line,'c game')
+          wr('dkong.cpp',c)
+          print("ok")
+          PYEOF
+          python3 patch.py
+          echo "--- fixitdk lines now in dkong.cpp:"
+          grep -n fixitdk mame-src/src/mame/nintendo/dkong.cpp
+          grep -c fixitdk mame-src/src/mame/nintendo/dkong.cpp | grep -qv '^0$'
 
       - name: Build (Donkey Kong driver only)
         run: |
@@ -60,9 +156,13 @@ jobs:
           export MINGW32="$MINGW_PREFIX"
           make SUBTARGET=dkong SOURCES=src/mame/nintendo/dkong.cpp REGENIE=1 NOWERROR=1 -j$(nproc)
 
+      - name: Verify the driver is in the exe
+        run: |
+          cd mame-src
+          ./dkong.exe -listfull fixitdk
+
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
           name: mame-dkong-fixitdk
-          path: |
-            mame-src/dkong*.exe
+          path: mame-src/dkong*.exe
