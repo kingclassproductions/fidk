@@ -139,9 +139,9 @@ jobs:
               ROM_LOAD( "c_8000.bin", 0x8000, 0x8000, CRC(0bd4ab68) SHA1(9ad774116f47dd7ef5d6dac895a581b42962b4da) )
 
               ROM_REGION( 0x2000, "soundcpu", 0 )
-              ROM_LOAD( "s_3i_b.bin", 0x0000, 0x0800, CRC(a79bbb31) SHA1(028cc69a999cd2b41b4ada091f718eaeaa22433f) )
+              ROM_LOAD( "s_3i_b.bin", 0x0000, 0x0800, CRC(72d7a16e) SHA1(85afb3eb6b51d1cab4f1664ae25dca2236a1f897) )
               ROM_RELOAD(                     0x0800, 0x0800 )
-              ROM_LOAD( "s_3j_b.bin", 0x1000, 0x1000, CRC(2408867f) SHA1(48dc4c56746aa70ff100b7cd7d1aad4ba0d372db) )
+              ROM_LOAD( "s_3j_b.bin", 0x1000, 0x1000, CRC(409ff295) SHA1(b8e18aae500f79a7afa5bb17bd9abd32ae45ebdf) )
 
               ROM_REGION( 0x2000, "gfx1", 0 )   // 2732 background tile ROMs: 2 banks of 256 tiles (7E80 bit 7)
               ROM_LOAD( "v_5h_b.bin", 0x0000, 0x1000, CRC(cb5d173d) SHA1(24cecebf852d27568d8faafeab9a12ed9e67c560) )
