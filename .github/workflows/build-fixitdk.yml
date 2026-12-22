@@ -46,6 +46,10 @@ jobs:
           def sub1(s,old,new,name):
               assert s.count(old)==1, f"anchor not unique/found: {name} ({s.count(old)})"
               return s.replace(old,new)
+          def addinc(s,inc,nl):
+              if inc in s: return s
+              assert s.count('#pragma once'+nl)==1, 'anchor not unique/found: pragma once'
+              return s.replace('#pragma once'+nl,'#pragma once'+nl+nl+inc+nl,1)
 
           # detect line endings
           for n in ['dkong.h','dkong.cpp','dkong_v.cpp','dkong_a.cpp']:
@@ -53,36 +57,66 @@ jobs:
 
           # ---- dkong.h
           h=rd('dkong.h'); nl='\r\n' if '\r\n' in h else '\n'
-          h=sub1(h,"\tvoid init_dkong3hs();"+nl,"\tvoid init_dkong3hs();"+nl+"\tvoid init_fixitdk();"+nl,'h init')
+          h=addinc(h,'#include "sound/dac.h"',nl)
+          h=addinc(h,'#include "machine/timer.h"',nl)
+          h=sub1(h,"\tvoid init_dkong3hs();"+nl,"\tvoid init_dkong3hs();"+nl+"\tvoid init_fixitdk();"+nl+"\tvoid fixitdk(machine_config &config);"+nl,'h init')
           h=sub1(h,"\tuint8_t           m_palette_bank = 0;"+nl,
            "\tuint8_t           m_palette_bank = 0;"+nl+
            "\tuint8_t           m_cm_off = 0;"+nl+
-           "\tuint8_t           m_cm_sel = 0;"+nl,'h state')
+           "\tuint8_t           m_cm_sel = 0;"+nl+
+           "\tuint8_t           m_cm_voff = 0;"+nl,'h state')
           h=sub1(h,"\tvoid radarscp_grid_color_w(uint8_t data);"+nl,
-           "\tvoid radarscp_grid_color_w(uint8_t data);"+nl+"\tvoid fixitdk_colmap_w(uint8_t data);"+nl,'h w')
+           "\tvoid radarscp_grid_color_w(uint8_t data);"+nl+
+           "\tvoid fixitdk_colmap_w(uint8_t data);"+nl+
+           "\tvoid fixitdk_colmap2_w(uint8_t data);"+nl+
+           "\tvoid fixitdk_palbank2_w(uint8_t data);"+nl+
+           "\tvoid fixitdk_speech_w(uint8_t data);"+nl+
+           "\tvoid fixitdk_palette(palette_device &palette);"+nl+
+           "\tTIMER_DEVICE_CALLBACK_MEMBER(fixitdk_speech_tick);"+nl,'h w')
           # non-saved config members, placed right after tilemap pointer
           h=sub1(h,"\ttilemap_t         *m_bg_tilemap = nullptr;"+nl,
            "\ttilemap_t         *m_bg_tilemap = nullptr;"+nl+
            "\tbool              m_spr_a12 = false;   // fixitdk: sprite attr bit 5 -> sprite code bit 8"+nl+
            "\tbool              m_snd_a11 = false;   // fixitdk: sound ROM page uses P2 bits 0-3"+nl+
-           "\tuint8_t          *m_colmap = nullptr;  // fixitdk: colour-map EPROM"+nl,'h cfg')
+           "\tuint8_t          *m_colmap = nullptr;  // fixitdk: colour-map EPROM"+nl+
+           "\toptional_device<dac_byte_interface> m_speech_dac{*this, \"speechdac\"};   // fixitdk: speech mod"+nl+
+           "\toptional_region_ptr<uint8_t> m_speech_rom{*this, \"speech\"};"+nl+
+           "\tuint32_t          m_speech_pos = 0;"+nl+
+           "\tuint8_t           m_speech_bank = 0;"+nl+
+           "\tbool              m_speech_on = false;"+nl,'h cfg')
           wr('dkong.h',h)
 
           # ---- dkong_v.cpp
           v=rd('dkong_v.cpp'); nl='\r\n' if '\r\n' in v else '\n'
           v=sub1(v,"\t\t\tint code = (m_sprite_ram[offs + 1] & 0x7f) + ((m_sprite_ram[offs + 2] & mask_bank) << shift_bits);"+nl,
            "\t\t\tint code = (m_sprite_ram[offs + 1] & 0x7f) + ((m_sprite_ram[offs + 2] & mask_bank) << shift_bits);"+nl+
-           "\t\t\tif (m_spr_a12) code |= (m_sprite_ram[offs + 2] & 0x20) << 3; // attribute bit 5 -> code bit 8"+nl,'v spr')
+           "\t\t\tif (m_spr_a12) code |= ((m_sprite_ram[offs + 2] & 0x20) << 3) | ((m_sprite_ram[offs + 2] & 0x10) << 5); // attribute bits 5, 4 -> code bits 8, 9 (27128 sprite ROMs)"+nl,'v spr')
+          # colour map 27256: sel<<12 | ((video row + offset)&63)<<6 | ((tile column + vertical offset)&63)
           v=sub1(v,"\tint color = (m_color_codes[tile_index % 32 + 32 * (tile_index / 32 / 4)] & 0x0f) + 0x10 * m_palette_bank;"+nl,
            "\tint color = (m_color_codes[tile_index % 32 + 32 * (tile_index / 32 / 4)] & 0x0f) + 0x10 * m_palette_bank;"+nl+
            "\tif (m_colmap)"+nl+
-           "\t\tcolor = (m_colmap[(m_cm_sel << 11) | ((((tile_index / 32) + m_cm_off) & 0x3f) << 5) | (tile_index % 32)] & 0x0f) + 0x10 * m_palette_bank;"+nl,'v col')
-          # latch handler: add right before radarscp1_bg_tile_info
+           "\t\tcolor = (m_colmap[(m_cm_sel << 12) | ((((tile_index / 32) + m_cm_off) & 0x3f) << 6) | (((tile_index % 32) + m_cm_voff) & 0x3f)] & 0x0f) + 0x10 * m_palette_bank;"+nl,'v col')
+          # latch handlers and the 512-entry palette: add right before radarscp1_bg_tile_info
           v=sub1(v,"TILE_GET_INFO_MEMBER(dkong_state::radarscp1_bg_tile_info)",
            "void dkong_state::fixitdk_colmap_w(uint8_t data)"+nl+"{"+nl+
-           "\tm_cm_off = data & 0x3f;"+nl+"\tm_cm_sel = BIT(data, 6);"+nl+"\tm_bg_tilemap->mark_all_dirty();"+nl+"}"+nl+nl+
+           "\tm_cm_off = data & 0x3f;"+nl+"\tm_cm_sel = (m_cm_sel & 4) | ((data >> 6) & 3);"+nl+"\tm_bg_tilemap->mark_all_dirty();"+nl+"}"+nl+nl+
+           "void dkong_state::fixitdk_colmap2_w(uint8_t data)"+nl+"{"+nl+
+           "\tm_cm_voff = data & 0x3f;"+nl+"\tm_cm_sel = (m_cm_sel & 3) | (BIT(data, 6) << 2);"+nl+
+           "\tm_gfx_bank = BIT(data, 7);   // background tile ROMs are 2732s: bit 7 -> A11"+nl+"\tm_bg_tilemap->mark_all_dirty();"+nl+"}"+nl+nl+
+           "void dkong_state::fixitdk_palbank2_w(uint8_t data)"+nl+"{"+nl+
+           "\tm_gfxdecode->gfx(0)->set_colors(128);   // 8 palette banks: colour codes 0-127"+nl+
+           "\tm_gfxdecode->gfx(1)->set_colors(128);"+nl+
+           "\tm_palette_bank = (m_palette_bank & 3) | (BIT(data, 0) << 2);"+nl+"\tm_bg_tilemap->mark_all_dirty();"+nl+"}"+nl+nl+
+           "void dkong_state::fixitdk_palette(palette_device &palette)"+nl+"{"+nl+
+           "\tdkong2b_palette(palette);   // pens 0-255 from the PROMs' lower halves, as stock"+nl+
+           "\tconst uint8_t *color_prom = memregion(\"proms\")->base() + 0x300;   // upper halves: 2K at 0x300, 2J at 0x400"+nl+
+           "\tstd::vector<rgb_t> rgb;"+nl+
+           "\tcompute_res_net_all(rgb, color_prom, dkong_decode_info, dkong_net_info);"+nl+
+           "\tfor (int i = 0; i < 256; i++)"+nl+
+           "\t\tpalette.set_pen_color(256 + i, (i & 3) ? rgb[i] : palette.pen_color(i));"+nl+
+           "\tpalette.palette()->normalize_range(256, 511);"+nl+"}"+nl+nl+
            "TILE_GET_INFO_MEMBER(dkong_state::radarscp1_bg_tile_info)",'v latch')
-          v=sub1(v,"\tsave_item(NAME(m_palette_bank));"+nl,"\tsave_item(NAME(m_palette_bank));"+nl+"\tsave_item(NAME(m_cm_off));"+nl+"\tsave_item(NAME(m_cm_sel));"+nl,'v save')
+          v=sub1(v,"\tsave_item(NAME(m_palette_bank));"+nl,"\tsave_item(NAME(m_palette_bank));"+nl+"\tsave_item(NAME(m_cm_off));"+nl+"\tsave_item(NAME(m_cm_sel));"+nl+"\tsave_item(NAME(m_cm_voff));"+nl,'v save')
           wr('dkong_v.cpp',v)
 
           # ---- dkong_a.cpp
@@ -97,48 +131,91 @@ jobs:
           c=rd('dkong.cpp'); nl='\r\n' if '\r\n' in c else '\n'
           rom = r'''ROM_START( fixitdk )
               ROM_REGION( 0x10000, "maincpu", 0 )
-              ROM_LOAD( "c_5et_g.bin",  0x0000, 0x1000, CRC(e7119e6c) SHA1(1af4316e4819be63c12751b81ec328941835bbd8) )
-              ROM_LOAD( "c_5ct_g.bin",  0x1000, 0x1000, CRC(06d9d40a) SHA1(d4930e09f60b2790d543e590249ff727218b2158) )
-              ROM_LOAD( "c_5bt_g.bin",  0x2000, 0x1000, CRC(f1949279) SHA1(33e8ab4f820a2851a5cf6531bdf05970454c59a2) )
-              ROM_LOAD( "c_5at_g.bin",  0x3000, 0x1000, CRC(d8f5af52) SHA1(64f0887732ee6e707db208d8747b384e14d375f8) )
+              ROM_LOAD( "c_5et_g.bin", 0x0000, 0x1000, CRC(d9b0dd66) SHA1(7efef13b793ec6b92276e638a5cb587c03f5dd26) )
+              ROM_LOAD( "c_5ct_g.bin", 0x1000, 0x1000, CRC(a163cf35) SHA1(a85a57ee8328880fe05ccfe1db54ba52dd73085e) )
+              ROM_LOAD( "c_5bt_g.bin", 0x2000, 0x1000, CRC(1a20de62) SHA1(bb02fa399908c27c11ec74423eff2f65e8467a9e) )
+              ROM_LOAD( "c_5at_g.bin", 0x3000, 0x1000, CRC(0aaf326c) SHA1(3ea14a4747e8322c07e8942743100c39979a5ad4) )
+              ROM_LOAD( "c_4000.bin", 0x4000, 0x2000, CRC(20a99da1) SHA1(8e2192785c267ef40f06a63100466af3e5363ac5) )
+              ROM_LOAD( "c_8000.bin", 0x8000, 0x8000, CRC(cc996165) SHA1(24a98d9bf36e67cbd8224912eee2f0e09f0f080b) )
 
-              ROM_REGION( 0x2000, "soundcpu", 0 ) // 3J is a 2732 (pages 8-15 hold the cutscene songs)
-              ROM_LOAD( "s_3i_b.bin",   0x0000, 0x0800, CRC(2ed49fc6) SHA1(cfae09c2ecb8faba4fe58593b869c39d1e3d939a) )
-              ROM_RELOAD(               0x0800, 0x0800 )
-              ROM_LOAD( "s_3j_b.bin",   0x1000, 0x1000, CRC(194f4cd2) SHA1(a2265098744e8c2592b2f91edb7e3c44e44364a0) )
+              ROM_REGION( 0x2000, "soundcpu", 0 )
+              ROM_LOAD( "s_3i_b.bin", 0x0000, 0x0800, CRC(4148edf2) SHA1(91dbce99ea37857b64e32ba86bb663b5177fac4e) )
+              ROM_RELOAD(                     0x0800, 0x0800 )
+              ROM_LOAD( "s_3j_b.bin", 0x1000, 0x1000, CRC(f729fb3e) SHA1(8a29ede8ece32ae7532a55546bfd7a2abf3a5a32) )
 
-              ROM_REGION( 0x1000, "gfx1", 0 )
-              ROM_LOAD( "v_5h_b.bin",   0x0000, 0x0800, CRC(ac038959) SHA1(7086c078c72448a5fbec130ac2e10a0600b619ae) )
-              ROM_LOAD( "v_3pt.bin",    0x0800, 0x0800, CRC(48839d91) SHA1(510ff3197f8886c1a936af681a84305449f63305) )
+              ROM_REGION( 0x2000, "gfx1", 0 )   // 2732 background tile ROMs: 2 banks of 256 tiles (7E80 bit 7)
+              ROM_LOAD( "v_5h_b.bin", 0x0000, 0x1000, CRC(cb5d173d) SHA1(24cecebf852d27568d8faafeab9a12ed9e67c560) )
+              ROM_LOAD( "v_3pt.bin", 0x1000, 0x1000, CRC(610e9c1d) SHA1(9ccd56c4ee6f68472006fe0bec0903fcc2528c85) )
 
-              ROM_REGION( 0x8000, "gfx2", 0 ) // 2764 sprite ROMs: 512 sprites
-              ROM_LOAD( "l_4m_b.bin",   0x0000, 0x2000, CRC(f26a248b) SHA1(c55e72c0dfbf675b232f3b67503e0ef63780924a) )
-              ROM_LOAD( "l_4n_b.bin",   0x2000, 0x2000, CRC(5a06884c) SHA1(86452c02822c9ebdfde65aeae14e2bff3dd48d60) )
-              ROM_LOAD( "l_4r_b.bin",   0x4000, 0x2000, CRC(a4a90e1b) SHA1(deec7791ff658d0dc3215f7bd65122f58f6312c4) )
-              ROM_LOAD( "l_4s_b.bin",   0x6000, 0x2000, CRC(696718bb) SHA1(b9d04a0bb9cc1f9203fe91c955438563fb6d1c70) )
+              ROM_REGION( 0x10000, "gfx2", 0 )   // 27128 sprite ROMs: 1024 sprites (code bit 7 = attribute bit 6, bit 8 = attribute bit 5, bit 9 = attribute bit 4)
+              ROM_LOAD( "l_4m_b.bin", 0x0000, 0x4000, CRC(71cfb7f4) SHA1(3f2db4ff7e7fd56ba6be236d3445747e1f716e18) )
+              ROM_LOAD( "l_4n_b.bin", 0x4000, 0x4000, CRC(3ffb99b4) SHA1(b668934e3f21216b9333e262291ad6acfecacc27) )
+              ROM_LOAD( "l_4r_b.bin", 0x8000, 0x4000, CRC(6aa89151) SHA1(25cc596102ca7e09895a498ee9f7485ffc694b38) )
+              ROM_LOAD( "l_4s_b.bin", 0xc000, 0x4000, CRC(aef2668a) SHA1(531d27c1591d8c10303764ec31b4500c7319ccf1) )
 
-              ROM_REGION( 0x0300, "proms", 0 )
-              ROM_LOAD( "c-2k.bpr",     0x0000, 0x0100, CRC(e0f31332) SHA1(971b2fd574a4bb7ddc56baf9dd75873b511c96ac) )
-              ROM_LOAD( "c-2j.bpr",     0x0100, 0x0100, CRC(d4551392) SHA1(a3769afbb6494716e6542dbaf8efb5ca611f6df8) )
-              ROM_LOAD( "v-5e.bpr",     0x0200, 0x0100, CRC(b1305604) SHA1(cefdf59328d8ec4bd67414564e8d199f1a6d9ba2) )
+              ROM_REGION( 0x0500, "proms", 0 )   // 512x4 colour PROMs at 2K/2J (lower halves first, as stock), 5E
+              ROM_LOAD( "c-2k.bpr", 0x0000, 0x0100, CRC(0439addf) SHA1(4430674271647a3226e7260ba5f9dd6804abff7e) )
+              ROM_CONTINUE(                   0x0300, 0x0100 )   // upper half: palette banks 4-7
+              ROM_LOAD( "c-2j.bpr", 0x0100, 0x0100, CRC(20dec433) SHA1(820c95f7748ff7b43fa2f895e59cbd675ddecbf2) )
+              ROM_CONTINUE(                   0x0400, 0x0100 )   // upper half: palette banks 4-7
+              ROM_LOAD( "v-5e.bpr", 0x0200, 0x0100, CRC(b1305604) SHA1(cefdf59328d8ec4bd67414564e8d199f1a6d9ba2) )
 
-              ROM_REGION( 0x1000, "colmap", 0 ) // colour-map mod: 2732 in place of the 5E PROM
-              ROM_LOAD( "v_5e_cm.bin",  0x0000, 0x1000, CRC(557e467d) SHA1(6d9bb60542fac60ae4dc2f4c535ee813c3736cdf) )
+              ROM_REGION( 0x8000, "colmap", 0 )   // colour-map mod: 27256 in place of the 5E PROM
+              ROM_LOAD( "v_5e_cm.bin", 0x0000, 0x8000, CRC(4ebf29fd) SHA1(4aedb5a620c6a355a240f5d922c0bff4db9f1934) )
+
+              ROM_REGION( 0x20000, "speech", 0 )   // speech mod: 27C010, 16 banks x 8 KB of 8-bit PCM at 5851 Hz
+              ROM_LOAD( "speech.bin", 0x0000, 0x20000, CRC(acb2550d) SHA1(c94ba0cd51eb77aa64623b6ee310d934c9d063e0) )
           ROM_END
 
           '''.replace('\n',nl)
           c=sub1(c,"ROM_START( dkong ) /* Confirmed TKG-04",rom+"ROM_START( dkong ) /* Confirmed TKG-04",'c rom')
-          init = '''void dkong_state::init_fixitdk()
+          init = r"""void dkong_state::init_fixitdk()
           {
               m_spr_a12 = true;
               m_snd_a11 = true;
               m_colmap = memregion("colmap")->base();
-              m_maincpu->space(AS_PROGRAM).install_write_handler(0x7c80, 0x7c80, write8smo_delegate(*this, FUNC(dkong_state::fixitdk_colmap_w)));
+              address_space &space = m_maincpu->space(AS_PROGRAM);
+              space.install_rom(0x4000, 0x5fff, memregion("maincpu")->base() + 0x4000);   // mod 5: 2764 at 4000-5FFF
+              space.install_rom(0x8000, 0xffff, memregion("maincpu")->base() + 0x8000);   // mod 9: 27256 at 8000-FFFF
+              space.install_write_handler(0x7c80, 0x7c80, write8smo_delegate(*this, FUNC(dkong_state::fixitdk_colmap_w)));
+              space.install_write_handler(0x7e80, 0x7e80, write8smo_delegate(*this, FUNC(dkong_state::fixitdk_colmap2_w)));
+              space.install_write_handler(0x7d81, 0x7d81, write8smo_delegate(*this, FUNC(dkong_state::fixitdk_palbank2_w)));
+              space.install_write_handler(0x7e00, 0x7e00, write8smo_delegate(*this, FUNC(dkong_state::fixitdk_speech_w)));
           }
 
-          '''.replace('\n',nl)
+          void dkong_state::fixitdk_speech_w(uint8_t data)
+          {
+              m_speech_bank = data & 0x0f;
+              m_speech_pos = 0;
+              m_speech_on = (m_speech_bank != 0);
+              if (!m_speech_on)
+                  m_speech_dac->write(0x80);
+          }
+
+          TIMER_DEVICE_CALLBACK_MEMBER(dkong_state::fixitdk_speech_tick)
+          {
+              if (!m_speech_on)
+                  return;
+              m_speech_dac->write(m_speech_rom[(m_speech_bank << 13) | m_speech_pos]);
+              if (++m_speech_pos == 0x2000)
+              {
+                  m_speech_on = false;
+                  m_speech_dac->write(0x80);
+              }
+          }
+
+          void dkong_state::fixitdk(machine_config &config)
+          {
+              dkong2b(config);
+              m_palette->set_entries(512);   // mod 6: 512x4 colour PROMs
+              m_palette->set_init(FUNC(dkong_state::fixitdk_palette));
+              DAC_8BIT_R2R(config, m_speech_dac, 0).add_route(ALL_OUTPUTS, "mono", 0.5);   // mod 4: speech
+              TIMER(config, "speechclk").configure_periodic(FUNC(dkong_state::fixitdk_speech_tick), attotime::from_hz(5851));
+          }
+
+          """.replace('\n',nl)
           c=sub1(c,"void dkong_state::init_dkingjr()",init+"void dkong_state::init_dkingjr()",'c init')
-          g='GAME( 2026, fixitdk,  dkong,    dkong2b,   dkong,    dkong_state, init_fixitdk,  ROT270, "homebrew", "Fix-It Felix Jr. (Donkey Kong hardware, 512-sprite and colour-map mods)", MACHINE_SUPPORTS_SAVE )'+nl
+          g='GAME( 2026, fixitdk,  dkong,    fixitdk,   dkong,    dkong_state, init_fixitdk,  ROT270, "homebrew", "Fix-It Felix Jr. (Donkey Kong hardware homebrew with hardware mods)", MACHINE_SUPPORTS_SAVE )'+nl
           line='GAME( 1981, dkonghrd,'
           c=sub1(c,line,g+line,'c game')
           wr('dkong.cpp',c)
