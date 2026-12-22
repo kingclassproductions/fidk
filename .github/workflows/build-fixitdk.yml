@@ -131,27 +131,27 @@ jobs:
           c=rd('dkong.cpp'); nl='\r\n' if '\r\n' in c else '\n'
           rom = r'''ROM_START( fixitdk )
               ROM_REGION( 0x10000, "maincpu", 0 )
-              ROM_LOAD( "c_5et_g.bin", 0x0000, 0x1000, CRC(10793f94) SHA1(3c081bd333b6e9cf3d8f2ad262fd5ff6eb20deea) )
-              ROM_LOAD( "c_5ct_g.bin", 0x1000, 0x1000, CRC(5db6d383) SHA1(7df102bf49f135c44f7a51fc380099f28c614992) )
+              ROM_LOAD( "c_5et_g.bin", 0x0000, 0x1000, CRC(f6fb4026) SHA1(21c47ccaa24fcb9f769c512f1b641e1b78aae44a) )
+              ROM_LOAD( "c_5ct_g.bin", 0x1000, 0x1000, CRC(39be53e1) SHA1(47aeb363364800bccc53602b64ee2fee392391f2) )
               ROM_LOAD( "c_5bt_g.bin", 0x2000, 0x1000, CRC(1a20de62) SHA1(bb02fa399908c27c11ec74423eff2f65e8467a9e) )
               ROM_LOAD( "c_5at_g.bin", 0x3000, 0x1000, CRC(0aaf326c) SHA1(3ea14a4747e8322c07e8942743100c39979a5ad4) )
-              ROM_LOAD( "c_4000.bin", 0x4000, 0x2000, CRC(a7f66b46) SHA1(e1cf2b35cf98e1f50d6910d920038a6e4757af7c) )
-              ROM_LOAD( "c_8000.bin", 0x8000, 0x8000, CRC(6b0304a5) SHA1(fcaea87f2643352c6e2d29c8e89efaf2faaa9858) )
+              ROM_LOAD( "c_4000.bin", 0x4000, 0x2000, CRC(69c5c2a0) SHA1(57e646b6fc6636a2f782a5fe8fd53bcbdbe1a627) )
+              ROM_LOAD( "c_8000.bin", 0x8000, 0x8000, CRC(0bd4ab68) SHA1(9ad774116f47dd7ef5d6dac895a581b42962b4da) )
 
               ROM_REGION( 0x2000, "soundcpu", 0 )
-              ROM_LOAD( "s_3i_b.bin", 0x0000, 0x0800, CRC(f84ba3d7) SHA1(7de5d5e0474a88f396bd92c9add623bc9249e40f) )
+              ROM_LOAD( "s_3i_b.bin", 0x0000, 0x0800, CRC(a79bbb31) SHA1(028cc69a999cd2b41b4ada091f718eaeaa22433f) )
               ROM_RELOAD(                     0x0800, 0x0800 )
-              ROM_LOAD( "s_3j_b.bin", 0x1000, 0x1000, CRC(d341d0e4) SHA1(33bf8eb5a7abbc1452d97e7f05933f02f1d25f1b) )
+              ROM_LOAD( "s_3j_b.bin", 0x1000, 0x1000, CRC(2408867f) SHA1(48dc4c56746aa70ff100b7cd7d1aad4ba0d372db) )
 
               ROM_REGION( 0x2000, "gfx1", 0 )   // 2732 background tile ROMs: 2 banks of 256 tiles (7E80 bit 7)
               ROM_LOAD( "v_5h_b.bin", 0x0000, 0x1000, CRC(cb5d173d) SHA1(24cecebf852d27568d8faafeab9a12ed9e67c560) )
               ROM_LOAD( "v_3pt.bin", 0x1000, 0x1000, CRC(610e9c1d) SHA1(9ccd56c4ee6f68472006fe0bec0903fcc2528c85) )
 
               ROM_REGION( 0x10000, "gfx2", 0 )   // 27128 sprite ROMs: 1024 sprites (code bit 7 = attribute bit 6, bit 8 = attribute bit 5, bit 9 = attribute bit 4)
-              ROM_LOAD( "l_4m_b.bin", 0x0000, 0x4000, CRC(c6b48749) SHA1(8c6a41af97bb4e3e7b574cd8e21d76094f27ad58) )
-              ROM_LOAD( "l_4n_b.bin", 0x4000, 0x4000, CRC(82dd7b95) SHA1(752e302551e571e62d5ec9e8510dfabdcb4a4420) )
-              ROM_LOAD( "l_4r_b.bin", 0x8000, 0x4000, CRC(b51b9ae2) SHA1(0da4746e5ee0a85a9162454f5e24c70af7faa2e5) )
-              ROM_LOAD( "l_4s_b.bin", 0xc000, 0x4000, CRC(f69107a9) SHA1(627bd41e9bda4a43681a6a095dbf01f0fcce88d0) )
+              ROM_LOAD( "l_4m_b.bin", 0x0000, 0x4000, CRC(99879d10) SHA1(33cba23cd6e4d813d233e974dad2c8496527e38b) )
+              ROM_LOAD( "l_4n_b.bin", 0x4000, 0x4000, CRC(0fa6ed4c) SHA1(7e4d91f0f79640e17be5ec5c90ac35e560e057a6) )
+              ROM_LOAD( "l_4r_b.bin", 0x8000, 0x4000, CRC(9e6745d3) SHA1(29c8e03b2234345ae9d3fd061535b2f3fdefab27) )
+              ROM_LOAD( "l_4s_b.bin", 0xc000, 0x4000, CRC(ad0f6784) SHA1(b796711810ffab1ef051e5919630406f00d9ff91) )
 
               ROM_REGION( 0x0500, "proms", 0 )   // 512x4 colour PROMs at 2K/2J (lower halves first, as stock), 5E
               ROM_LOAD( "c-2k.bpr", 0x0000, 0x0100, CRC(d707b099) SHA1(136e0867efdbc42423ef57df8259aee0d5a081ac) )
